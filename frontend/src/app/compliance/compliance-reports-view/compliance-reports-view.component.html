@@ -62,7 +62,7 @@
                 <div style="display: flex; align-items: center; gap: 8px;">
                   <img src="assets/icons/compliance/shield.png" alt="shield" style="flex-shrink: 0;"/>
                   <label
-                    [innerHTML]="report.configReportName ? report.configReportName : report.associatedDashboard.name | safe:'html'"
+                    [innerHTML]="report.configReportName ? report.configReportName : report.associatedDashboard.name"
                     class="font-size-base text-wrap"
                     style="cursor: pointer; flex-grow: 1;"
                     *ngIf="report.associatedDashboard">
@@ -116,7 +116,7 @@
             border-bottom-grey-100  pl-3 pt-3 pr-3 pb-0">
       <h6 class="card-title text-blue-800 font-weight-light">
         <img src="assets/icons/compliance/shield.png" alt="shield"/>
-        <label [innerHTML]="reportDetail.associatedDashboard.name | safe:'html'"
+        <label [innerHTML]="reportDetail.associatedDashboard.name"
                class="font-size-base text-wrap"
                *ngIf="reportDetail.associatedDashboard">
         </label>

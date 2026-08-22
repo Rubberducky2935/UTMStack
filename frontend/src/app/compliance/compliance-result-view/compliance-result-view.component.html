@@ -17,7 +17,7 @@
         {{report.associatedDashboard.name}} ({{report.section.standardSectionName}})
       </h5>
       <ng-template #solutionPopover>
-        <p [innerHTML]="configSolution | safe:'html'"
+        <p [innerHTML]="configSolution"
            class="font-size-base text-justify mt-2">
         </p>
       </ng-template>
@@ -97,7 +97,7 @@
 
 
     <ng-template #solutionPopover>
-      <p [innerHTML]="configSolution | safe:'html'" class="font-size-base text-justify"></p>
+      <p [innerHTML]="configSolution" class="font-size-base text-justify"></p>
     </ng-template>
   </div>
 

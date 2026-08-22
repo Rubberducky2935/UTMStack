@@ -59,14 +59,14 @@
 
       <div class="compliance-info compliance-section mt-5">
         <h4 class="mb-2 w-50">Compliance section</h4>
-        <h6 class="mb-2 font-weight-semibold" [innerHTML]="report.section.standardSectionName | safe:'html'"></h6>
-        <p class="" [innerHTML]="report.section.standardSectionDescription | safe:'html'"></p>
+        <h6 class="mb-2 font-weight-semibold" [innerHTML]="report.section.standardSectionName"></h6>
+        <p class="" [innerHTML]="report.section.standardSectionDescription"></p>
       </div>
 
 
       <div class="compliance-info compliance-section mt-5">
         <h5 class="mb-2 w-50">Compliance report</h5>
-        <p class="" [innerHTML]="report.configSolution | safe:'html'"></p>
+        <p class="" [innerHTML]="report.configSolution"></p>
       </div>
     </div>
 
