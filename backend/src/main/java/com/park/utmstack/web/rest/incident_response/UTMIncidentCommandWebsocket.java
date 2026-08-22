@@ -1,6 +1,7 @@
 package com.park.utmstack.web.rest.incident_response;
 
 import com.google.gson.Gson;
+import com.park.utmstack.security.AuthoritiesConstants;
 import com.park.utmstack.security.SecurityUtils;
 import com.park.utmstack.service.agent_manager.AgentGrpcService;
 import com.park.utmstack.service.dto.agent_manager.AgentDTO;
@@ -11,6 +12,7 @@ import com.park.utmstack.service.incident_response.grpc_impl.IncidentResponseCom
 import com.park.utmstack.web.rest.errors.AgentNotfoundException;
 import com.park.utmstack.web.rest.errors.AgentOfflineException;
 import com.park.utmstack.web.rest.errors.InternalServerErrorException;
+import com.park.utmstack.web.rest.errors.UnauthorizedCommandExecutionException;
 import com.park.utmstack.web.rest.vm.CommandVM;
 import io.grpc.stub.StreamObserver;
 import org.slf4j.Logger;
@@ -47,6 +49,13 @@ public class UTMIncidentCommandWebsocket {
     public void processCommand(@NotNull String command, @DestinationVariable @NotNull String hostname) {
         final String ctx = CLASSNAME + ".processCommand";
         try {
+            // Authorization check: Only administrators can execute commands on agents
+            if (!SecurityUtils.isCurrentUserInRole(AuthoritiesConstants.ADMIN)) {
+                log.warn("{}: Unauthorized command execution attempt by user: {}", ctx, 
+                    SecurityUtils.getCurrentUserLogin().orElse("unknown"));
+                throw new UnauthorizedCommandExecutionException();
+            }
+
             String executedBy = SecurityUtils.getCurrentUserLogin()
                     .orElseThrow(() -> new InternalServerErrorException("Current user login not found"));
             String destination = String.format("/topic/%1$s", hostname);
