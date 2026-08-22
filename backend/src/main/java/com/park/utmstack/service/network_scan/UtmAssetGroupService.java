@@ -21,9 +21,12 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 import javax.persistence.EntityManager;
+import javax.persistence.Query;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -37,6 +40,12 @@ public class UtmAssetGroupService {
 
     private final Logger log = LoggerFactory.getLogger(UtmAssetGroupService.class);
     private static final String CLASSNAME = "UtmAssetGroupService";
+    
+    // Whitelist of allowed columns for sorting to prevent SQL injection
+    private static final List<String> ALLOWED_SORT_COLUMNS = List.of(
+        "id", "group_name", "groupName", "type", "created_date", "createdDate",
+        "modified_date", "modifiedDate", "group_description", "groupDescription"
+    );
 
     private final UtmAssetGroupRepository utmAssetGroupRepository;
     private final UtmAssetMetricsRepository assetMetricsRepository;
@@ -78,10 +87,19 @@ public class UtmAssetGroupService {
     public Page<AssetGroupDTO> searchGroupsByFilter(AssetGroupFilter filter, Pageable pageable) throws Exception {
         final String ctx = CLASSNAME + ".searchGroupsByFilter";
         try {
-            String query = searchQueryBuilder(filter);
+            Map<String, Object> parameters = new HashMap<>();
+            String query = searchQueryBuilder(filter, parameters);
             String queryWithPaginationAndSort = paginateAndSort(query, pageable);
-            BigInteger count = (BigInteger) em.createNativeQuery(String.format("SELECT count(*) FROM (%1$s) AS total", query)).getSingleResult();
-            List<UtmAssetGroup> results = new ArrayList<>(em.createNativeQuery(queryWithPaginationAndSort, UtmAssetGroup.class).getResultList());
+            
+            // Create count query with parameters
+            Query countQuery = em.createNativeQuery(String.format("SELECT count(*) FROM (%1$s) AS total", query));
+            setQueryParameters(countQuery, parameters);
+            BigInteger count = (BigInteger) countQuery.getSingleResult();
+            
+            // Create result query with parameters
+            Query resultQuery = em.createNativeQuery(queryWithPaginationAndSort, UtmAssetGroup.class);
+            setQueryParameters(resultQuery, parameters);
+            List<UtmAssetGroup> results = new ArrayList<>(resultQuery.getResultList());
 
             if (!CollectionUtils.isEmpty(results)) {
                 results.forEach(g -> {
@@ -126,10 +144,22 @@ public class UtmAssetGroupService {
         log.debug("Request to delete UtmAssetGroup : {}", id);
         utmAssetGroupRepository.deleteById(id);
     }
+    
+    /**
+     * Helper method to set query parameters
+     */
+    private void setQueryParameters(Query query, Map<String, Object> parameters) {
+        for (Map.Entry<String, Object> entry : parameters.entrySet()) {
+            query.setParameter(entry.getKey(), entry.getValue());
+        }
+    }
 
-    private String searchQueryBuilder(AssetGroupFilter filters) {
+    private String searchQueryBuilder(AssetGroupFilter filters, Map<String, Object> parameters) {
         StringBuilder sb = new StringBuilder();
-        sb.append(String.format("SELECT DISTINCT utm_asset_group.* FROM utm_asset_group LEFT JOIN utm_network_scan ON utm_asset_group.id = utm_network_scan.group_id where type =  '%s' \n", filters.getAssetType()));
+        sb.append("SELECT DISTINCT utm_asset_group.* FROM utm_asset_group LEFT JOIN utm_network_scan ON utm_asset_group.id = utm_network_scan.group_id where type = :assetType \n");
+        
+        // Use parameterized query for assetType
+        parameters.put("assetType", filters.getAssetType() != null ? filters.getAssetType() : "");
 
         if (Objects.isNull(filters))
             return sb.toString();
@@ -138,68 +168,65 @@ public class UtmAssetGroupService {
 
         // id
         if (Objects.nonNull(filters.getId())) {
-            sb.append(String.format("WHERE utm_asset_group.id = %1$s\n", filters.getId()));
+            sb.append("AND utm_asset_group.id = :groupId\n");
+            parameters.put("groupId", filters.getId());
             where = false;
         }
 
-        // groupName
+        // groupName - use parameterized query with LIKE
         if (StringUtils.hasText(filters.getGroupName())) {
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("lower(utm_asset_group.group_name) LIKE '%%%1$s%%'\n",
-                    filters.getGroupName().toLowerCase()));
+                .append("lower(utm_asset_group.group_name) LIKE :groupName\n");
+            parameters.put("groupName", "%" + filters.getGroupName().toLowerCase() + "%");
             where = false;
         }
 
-        // createdDate
+        // createdDate - use parameterized queries
         if (Objects.nonNull(filters.getInitDate()) && Objects.nonNull(filters.getEndDate())) {
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("(utm_asset_group.created_date BETWEEN '%1$s' AND '%2$s')\n",
-                    filters.getInitDate(), filters.getEndDate()));
+                .append("(utm_asset_group.created_date BETWEEN :initDate AND :endDate)\n");
+            parameters.put("initDate", filters.getInitDate());
+            parameters.put("endDate", filters.getEndDate());
             where = false;
         }
 
-        // assetType
+        // assetType - use parameterized query with IN clause
         if (!CollectionUtils.isEmpty(filters.getType())) {
-            String types = filters.getType().stream()
-                .map(type -> String.format("'%1$s'", type)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("utm_network_scan.asset_type_id IN (SELECT utm_asset_types.id FROM utm_asset_types WHERE utm_asset_types.type_name IN (%1$s))\n", types));
+                .append("utm_network_scan.asset_type_id IN (SELECT utm_asset_types.id FROM utm_asset_types WHERE utm_asset_types.type_name IN (:typeNames))\n");
+            parameters.put("typeNames", filters.getType());
             where = false;
         }
 
-        // serverName
+        // serverName - use parameterized query with IN clause
         if (!CollectionUtils.isEmpty(filters.getProbe())) {
-            String probes = filters.getProbe().stream()
-                .map(probe -> String.format("'%1$s'", probe)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("utm_network_scan.server_name IN (%1$s)\n", probes));
+                .append("utm_network_scan.server_name IN (:probeNames)\n");
+            parameters.put("probeNames", filters.getProbe());
             where = false;
         }
 
-        // assetOs
+        // assetOs - use parameterized query with IN clause
         if (!CollectionUtils.isEmpty(filters.getOs())) {
-            String oss = filters.getOs().stream()
-                .map(os -> String.format("'%1$s'", os)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("utm_network_scan.asset_os IN (%1$s)\n", oss));
+                .append("utm_network_scan.asset_os IN (:osNames)\n");
+            parameters.put("osNames", filters.getOs());
             where = false;
         }
 
-        // assetIp
+        // assetIp - use parameterized query with IN clause
         if (!CollectionUtils.isEmpty(filters.getAssetIp())) {
-            String ips = filters.getAssetIp().stream()
-                .map(ip -> String.format("'%1$s'", ip)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("utm_network_scan.asset_ip IN (%1$s)\n", ips));
+                .append("utm_network_scan.asset_ip IN (:assetIps)\n");
+            parameters.put("assetIps", filters.getAssetIp());
             where = false;
         }
 
-        // assetName
+        // assetName - use parameterized query with IN clause
         if (!CollectionUtils.isEmpty(filters.getAssetName())) {
-            String names = filters.getAssetName().stream()
-                .map(name -> String.format("'%1$s'", name)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("utm_network_scan.asset_name IN (%1$s)\n", names));
+                .append("utm_network_scan.asset_name IN (:assetNames)\n");
+            parameters.put("assetNames", filters.getAssetName());
         }
 
         return sb.toString();
@@ -219,7 +246,18 @@ public class UtmAssetGroupService {
                 List<Sort.Order> orders = sort.stream().collect(Collectors.toList());
 
                 for (Sort.Order order : orders) {
-                    sb.append(String.format(firstProperty ? "%1$s %2$s" : ", %1$s %2$s", order.getProperty(), order.getDirection().name()));
+                    String property = order.getProperty();
+                    
+                    // Validate column name against whitelist to prevent SQL injection
+                    if (!ALLOWED_SORT_COLUMNS.contains(property)) {
+                        log.warn("Attempted to sort by non-whitelisted column: {}", property);
+                        throw new IllegalArgumentException("Invalid sort column: " + property);
+                    }
+                    
+                    // Convert camelCase to snake_case for database columns
+                    String columnName = convertToSnakeCase(property);
+                    
+                    sb.append(String.format(firstProperty ? "%1$s %2$s" : ", %1$s %2$s", columnName, order.getDirection().name()));
                     firstProperty = false;
                 }
             }
@@ -230,6 +268,26 @@ public class UtmAssetGroupService {
             return sb.toString();
         } catch (Exception e) {
             throw new RuntimeException(ctx + ": " + e.getMessage());
+        }
+    }
+    
+    /**
+     * Convert camelCase to snake_case for database column names
+     */
+    private String convertToSnakeCase(String camelCase) {
+        // Handle common mappings
+        switch (camelCase) {
+            case "groupName":
+                return "group_name";
+            case "createdDate":
+                return "created_date";
+            case "modifiedDate":
+                return "modified_date";
+            case "groupDescription":
+                return "group_description";
+            default:
+                // If already in snake_case or simple name, return as-is
+                return camelCase;
         }
     }
 }
