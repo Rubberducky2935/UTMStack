@@ -15,7 +15,7 @@ public class WebsocketSecurityConfiguration extends AbstractSecurityWebSocketMes
             .nullDestMatcher().authenticated()
             .simpDestMatchers("/user/topic/**").hasAnyAuthority(AuthoritiesConstants.ADMIN, AuthoritiesConstants.USER)
             .simpDestMatchers("/user/topic/**").authenticated()
-            .simpDestMatchers("/app/command/**").hasAnyAuthority(AuthoritiesConstants.ADMIN, AuthoritiesConstants.USER)
+            .simpDestMatchers("/app/command/**").hasAuthority(AuthoritiesConstants.ADMIN)
             .simpDestMatchers("/app/command/**").authenticated()
             .simpTypeMatchers(SimpMessageType.MESSAGE, SimpMessageType.SUBSCRIBE).denyAll()
             .anyMessage().denyAll();
