@@ -2,10 +2,12 @@ package utils
 
 import (
 	"archive/zip"
+	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 )
 
 func Unzip(zipFile, destPath string) error {
@@ -16,7 +18,10 @@ func Unzip(zipFile, destPath string) error {
 	defer archive.Close()
 
 	for _, f := range archive.File {
-		filePath := path.Join(destPath, f.Name)
+		filePath := filepath.Join(destPath, f.Name)
+		if !strings.HasPrefix(filePath, filepath.Clean(destPath)+string(filepath.Separator)) {
+			return fmt.Errorf("invalid path: path traversal detected in %s", f.Name)
+		}
 		if f.FileInfo().IsDir() {
 			os.MkdirAll(filePath, os.ModePerm)
 			continue
