@@ -60,6 +60,7 @@ import org.springframework.validation.BeanPropertyBindingResult;
 import org.springframework.validation.Errors;
 
 import javax.persistence.EntityManager;
+import javax.persistence.Query;
 import java.math.BigInteger;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -381,10 +382,23 @@ public class CollectorOpsService {
     public Page<AssetGroupDTO> searchGroupsByFilter(AssetGroupFilter filter, Pageable pageable) throws Exception {
         final String ctx = CLASSNAME + ".searchGroupsByFilter";
         try {
-            String query = searchQueryBuilder(filter);
-            String queryWithPaginationAndSort = paginateAndSort(query, pageable);
-            BigInteger count = (BigInteger) em.createNativeQuery(String.format("SELECT count(*) FROM (%1$s) AS total inner join utm_collectors on total.id = utm_collectors.group_id", query)).getSingleResult();
-            List<UtmAssetGroup> results = new ArrayList<>(em.createNativeQuery(queryWithPaginationAndSort, UtmAssetGroup.class).getResultList());
+            // Build query with parameters
+            Map<String, Object> parameters = new HashMap<>();
+            String queryString = searchQueryBuilder(filter, parameters);
+            String countQueryString = "SELECT count(*) FROM (" + queryString + ") AS total inner join utm_collectors on total.id = utm_collectors.group_id";
+            
+            // Execute count query with parameters
+            Query countQuery = em.createNativeQuery(countQueryString);
+            setQueryParameters(countQuery, parameters);
+            BigInteger count = (BigInteger) countQuery.getSingleResult();
+            
+            // Add pagination and sorting
+            String queryWithPaginationAndSort = paginateAndSort(queryString, pageable, parameters);
+            
+            // Execute main query with parameters
+            Query mainQuery = em.createNativeQuery(queryWithPaginationAndSort, UtmAssetGroup.class);
+            setQueryParameters(mainQuery, parameters);
+            List<UtmAssetGroup> results = new ArrayList<>(mainQuery.getResultList());
 
             if (!CollectionUtils.isEmpty(results)) {
                 results.forEach(g -> {
@@ -401,9 +415,10 @@ public class CollectorOpsService {
         }
     }
 
-    private String searchQueryBuilder(AssetGroupFilter filters) {
+    private String searchQueryBuilder(AssetGroupFilter filters, Map<String, Object> parameters) {
         StringBuilder sb = new StringBuilder();
-        sb.append(String.format("SELECT DISTINCT utm_asset_group.* FROM utm_asset_group LEFT JOIN utm_collectors ON utm_asset_group.id = utm_collectors.group_id where type =  '%s' \n", filters.getAssetType()));
+        sb.append("SELECT DISTINCT utm_asset_group.* FROM utm_asset_group LEFT JOIN utm_collectors ON utm_asset_group.id = utm_collectors.group_id where type = :assetType \n");
+        parameters.put("assetType", filters.getAssetType());
 
         if (Objects.isNull(filters))
             return sb.toString();
@@ -412,47 +427,47 @@ public class CollectorOpsService {
 
         // id
         if (Objects.nonNull(filters.getId())) {
-            sb.append(String.format("WHERE utm_asset_group.id = %1$s\n", filters.getId()));
+            sb.append("WHERE utm_asset_group.id = :groupId\n");
+            parameters.put("groupId", filters.getId());
             where = false;
         }
 
         // groupName
         if (StringUtils.hasText(filters.getGroupName())) {
             sb.append(where ? "WHERE " : "AND ")
-                    .append(String.format("lower(utm_asset_group.group_name) LIKE '%%%1$s%%'\n",
-                            filters.getGroupName().toLowerCase()));
+                    .append("lower(utm_asset_group.group_name) LIKE :groupName\n");
+            parameters.put("groupName", "%" + filters.getGroupName().toLowerCase() + "%");
             where = false;
         }
 
         // createdDate
         if (Objects.nonNull(filters.getInitDate()) && Objects.nonNull(filters.getEndDate())) {
             sb.append(where ? "WHERE " : "AND ")
-                    .append(String.format("(utm_asset_group.created_date BETWEEN '%1$s' AND '%2$s')\n",
-                            filters.getInitDate(), filters.getEndDate()));
+                    .append("(utm_asset_group.created_date BETWEEN :initDate AND :endDate)\n");
+            parameters.put("initDate", filters.getInitDate());
+            parameters.put("endDate", filters.getEndDate());
             where = false;
         }
 
         // assetIp
         if (!CollectionUtils.isEmpty(filters.getAssetIp())) {
-            String ips = filters.getAssetIp().stream()
-                    .map(ip -> String.format("'%1$s'", ip)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                    .append(String.format("utm_collectors.ip IN (%1$s)\n", ips));
+                    .append("utm_collectors.ip IN :assetIps\n");
+            parameters.put("assetIps", filters.getAssetIp());
             where = false;
         }
 
         // assetName
         if (!CollectionUtils.isEmpty(filters.getAssetName())) {
-            String names = filters.getAssetName().stream()
-                    .map(name -> String.format("'%1$s'", name)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                    .append(String.format("utm_collectors.hostname IN (%1$s)\n", names));
+                    .append("utm_collectors.hostname IN :assetNames\n");
+            parameters.put("assetNames", filters.getAssetName());
         }
 
         return sb.toString();
     }
 
-    private String paginateAndSort(String query, Pageable pageable) {
+    private String paginateAndSort(String query, Pageable pageable, Map<String, Object> parameters) {
         final String ctx = CLASSNAME + ".paginateAndSort";
         StringBuilder sb = new StringBuilder(query);
 
@@ -465,8 +480,26 @@ public class CollectorOpsService {
 
                 List<Sort.Order> orders = sort.stream().collect(Collectors.toList());
 
+                // Whitelist of allowed sort properties to prevent SQL injection
+                Set<String> allowedSortProperties = new HashSet<>(Arrays.asList(
+                    "id", "group_name", "created_date", "modified_date", "type"
+                ));
+
                 for (Sort.Order order : orders) {
-                    sb.append(String.format(firstProperty ? "%1$s %2$s" : ", %1$s %2$s", order.getProperty(), order.getDirection().name()));
+                    String property = order.getProperty();
+                    
+                    // Validate sort property against whitelist
+                    if (!allowedSortProperties.contains(property)) {
+                        throw new IllegalArgumentException("Invalid sort property: " + property);
+                    }
+                    
+                    // Validate direction is either ASC or DESC
+                    String direction = order.getDirection().name();
+                    if (!direction.equals("ASC") && !direction.equals("DESC")) {
+                        throw new IllegalArgumentException("Invalid sort direction: " + direction);
+                    }
+                    
+                    sb.append(String.format(firstProperty ? "%1$s %2$s" : ", %1$s %2$s", property, direction));
                     firstProperty = false;
                 }
             }
@@ -477,6 +510,15 @@ public class CollectorOpsService {
             return sb.toString();
         } catch (Exception e) {
             throw new RuntimeException(ctx + ": " + e.getMessage());
+        }
+    }
+    
+    /**
+     * Helper method to set query parameters from a map
+     */
+    private void setQueryParameters(Query query, Map<String, Object> parameters) {
+        for (Map.Entry<String, Object> entry : parameters.entrySet()) {
+            query.setParameter(entry.getKey(), entry.getValue());
         }
     }
 
