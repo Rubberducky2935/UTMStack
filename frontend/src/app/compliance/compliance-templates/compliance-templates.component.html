@@ -81,7 +81,7 @@
                              label="Loading templates">
             </app-utm-spinner>
           </div>
-          <p *ngIf="section" [innerHTML]="section.standardSectionDescription | safe:'html'"
+          <p *ngIf="section" [innerHTML]="section.standardSectionDescription"
              class="font-weight-light mb-3 mt-2 text-justify">
           </p>
 
@@ -92,7 +92,7 @@
                 class="w-100 d-flex justify-content-between align-items-center cursor-pointer mb-3 pl-2 report-hover">
                 <div class="flex-grow-1" (click)="generateReport(report)">
                   <i class="icon-file-presentation mr-2"></i>
-                  <label [innerHTML]="report.associatedDashboard.name | safe:'html'" class="font-size-base"
+                  <label [innerHTML]="report.associatedDashboard.name" class="font-size-base"
                          *ngIf="report.associatedDashboard"></label>
                 </div>
                 <span class="small-md-icon"
@@ -109,7 +109,7 @@
 
               </div>
               <div class="w-100 pl-4 mb-3 pr-3" *ngIf="detail && detail.id === report.id">
-                <p [innerHTML]="detail.configSolution | safe:'html'"
+                <p [innerHTML]="detail.configSolution"
                    class="font-size-base text-justify mt-2">
                 </p>
               </div>

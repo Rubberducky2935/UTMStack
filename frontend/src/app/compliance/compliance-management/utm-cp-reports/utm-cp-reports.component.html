@@ -45,7 +45,7 @@
         {{ report.configReportName ? report.configReportName : report.associatedDashboard.name}}
       </a>
       <div *ngIf="report.id===showDetailFor">
-        <p [innerHTML]="report.configSolution | safe:'html'"
+        <p [innerHTML]="report.configSolution"
            class="font-size-base text-justify mt-2">
         </p>
       </div>
