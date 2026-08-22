@@ -21,12 +21,19 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 import javax.persistence.EntityManager;
+import javax.persistence.Query;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import java.util.*;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Service Implementation for managing UtmAssetGroup.
@@ -78,10 +85,23 @@ public class UtmAssetGroupService {
     public Page<AssetGroupDTO> searchGroupsByFilter(AssetGroupFilter filter, Pageable pageable) throws Exception {
         final String ctx = CLASSNAME + ".searchGroupsByFilter";
         try {
-            String query = searchQueryBuilder(filter);
-            String queryWithPaginationAndSort = paginateAndSort(query, pageable);
-            BigInteger count = (BigInteger) em.createNativeQuery(String.format("SELECT count(*) FROM (%1$s) AS total", query)).getSingleResult();
-            List<UtmAssetGroup> results = new ArrayList<>(em.createNativeQuery(queryWithPaginationAndSort, UtmAssetGroup.class).getResultList());
+            // Build query with parameters
+            Map<String, Object> parameters = new HashMap<>();
+            String queryString = searchQueryBuilder(filter, parameters);
+            String countQueryString = "SELECT count(*) FROM (" + queryString + ") AS total";
+            
+            // Execute count query with parameters
+            Query countQuery = em.createNativeQuery(countQueryString);
+            setQueryParameters(countQuery, parameters);
+            BigInteger count = (BigInteger) countQuery.getSingleResult();
+            
+            // Add pagination and sorting
+            String queryWithPaginationAndSort = paginateAndSort(queryString, pageable, parameters);
+            
+            // Execute main query with parameters
+            Query mainQuery = em.createNativeQuery(queryWithPaginationAndSort, UtmAssetGroup.class);
+            setQueryParameters(mainQuery, parameters);
+            List<UtmAssetGroup> results = new ArrayList<>(mainQuery.getResultList());
 
             if (!CollectionUtils.isEmpty(results)) {
                 results.forEach(g -> {
@@ -127,9 +147,10 @@ public class UtmAssetGroupService {
         utmAssetGroupRepository.deleteById(id);
     }
 
-    private String searchQueryBuilder(AssetGroupFilter filters) {
+    private String searchQueryBuilder(AssetGroupFilter filters, Map<String, Object> parameters) {
         StringBuilder sb = new StringBuilder();
-        sb.append(String.format("SELECT DISTINCT utm_asset_group.* FROM utm_asset_group LEFT JOIN utm_network_scan ON utm_asset_group.id = utm_network_scan.group_id where type =  '%s' \n", filters.getAssetType()));
+        sb.append("SELECT DISTINCT utm_asset_group.* FROM utm_asset_group LEFT JOIN utm_network_scan ON utm_asset_group.id = utm_network_scan.group_id where type = :assetType \n");
+        parameters.put("assetType", filters.getAssetType());
 
         if (Objects.isNull(filters))
             return sb.toString();
@@ -138,74 +159,71 @@ public class UtmAssetGroupService {
 
         // id
         if (Objects.nonNull(filters.getId())) {
-            sb.append(String.format("WHERE utm_asset_group.id = %1$s\n", filters.getId()));
+            sb.append("WHERE utm_asset_group.id = :groupId\n");
+            parameters.put("groupId", filters.getId());
             where = false;
         }
 
         // groupName
         if (StringUtils.hasText(filters.getGroupName())) {
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("lower(utm_asset_group.group_name) LIKE '%%%1$s%%'\n",
-                    filters.getGroupName().toLowerCase()));
+                .append("lower(utm_asset_group.group_name) LIKE :groupName\n");
+            parameters.put("groupName", "%" + filters.getGroupName().toLowerCase() + "%");
             where = false;
         }
 
         // createdDate
         if (Objects.nonNull(filters.getInitDate()) && Objects.nonNull(filters.getEndDate())) {
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("(utm_asset_group.created_date BETWEEN '%1$s' AND '%2$s')\n",
-                    filters.getInitDate(), filters.getEndDate()));
+                .append("(utm_asset_group.created_date BETWEEN :initDate AND :endDate)\n");
+            parameters.put("initDate", filters.getInitDate());
+            parameters.put("endDate", filters.getEndDate());
             where = false;
         }
 
         // assetType
         if (!CollectionUtils.isEmpty(filters.getType())) {
-            String types = filters.getType().stream()
-                .map(type -> String.format("'%1$s'", type)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("utm_network_scan.asset_type_id IN (SELECT utm_asset_types.id FROM utm_asset_types WHERE utm_asset_types.type_name IN (%1$s))\n", types));
+                .append("utm_network_scan.asset_type_id IN (SELECT utm_asset_types.id FROM utm_asset_types WHERE utm_asset_types.type_name IN :assetTypes)\n");
+            parameters.put("assetTypes", filters.getType());
             where = false;
         }
 
         // serverName
         if (!CollectionUtils.isEmpty(filters.getProbe())) {
-            String probes = filters.getProbe().stream()
-                .map(probe -> String.format("'%1$s'", probe)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("utm_network_scan.server_name IN (%1$s)\n", probes));
+                .append("utm_network_scan.server_name IN :probes\n");
+            parameters.put("probes", filters.getProbe());
             where = false;
         }
 
         // assetOs
         if (!CollectionUtils.isEmpty(filters.getOs())) {
-            String oss = filters.getOs().stream()
-                .map(os -> String.format("'%1$s'", os)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("utm_network_scan.asset_os IN (%1$s)\n", oss));
+                .append("utm_network_scan.asset_os IN :osTypes\n");
+            parameters.put("osTypes", filters.getOs());
             where = false;
         }
 
         // assetIp
         if (!CollectionUtils.isEmpty(filters.getAssetIp())) {
-            String ips = filters.getAssetIp().stream()
-                .map(ip -> String.format("'%1$s'", ip)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("utm_network_scan.asset_ip IN (%1$s)\n", ips));
+                .append("utm_network_scan.asset_ip IN :assetIps\n");
+            parameters.put("assetIps", filters.getAssetIp());
             where = false;
         }
 
         // assetName
         if (!CollectionUtils.isEmpty(filters.getAssetName())) {
-            String names = filters.getAssetName().stream()
-                .map(name -> String.format("'%1$s'", name)).collect(Collectors.joining(","));
             sb.append(where ? "WHERE " : "AND ")
-                .append(String.format("utm_network_scan.asset_name IN (%1$s)\n", names));
+                .append("utm_network_scan.asset_name IN :assetNames\n");
+            parameters.put("assetNames", filters.getAssetName());
         }
 
         return sb.toString();
     }
 
-    private String paginateAndSort(String query, Pageable pageable) {
+    private String paginateAndSort(String query, Pageable pageable, Map<String, Object> parameters) {
         final String ctx = CLASSNAME + ".paginateAndSort";
         StringBuilder sb = new StringBuilder(query);
 
@@ -218,8 +236,26 @@ public class UtmAssetGroupService {
 
                 List<Sort.Order> orders = sort.stream().collect(Collectors.toList());
 
+                // Whitelist of allowed sort properties to prevent SQL injection
+                Set<String> allowedSortProperties = new HashSet<>(Arrays.asList(
+                    "id", "group_name", "created_date", "modified_date", "type"
+                ));
+
                 for (Sort.Order order : orders) {
-                    sb.append(String.format(firstProperty ? "%1$s %2$s" : ", %1$s %2$s", order.getProperty(), order.getDirection().name()));
+                    String property = order.getProperty();
+                    
+                    // Validate sort property against whitelist
+                    if (!allowedSortProperties.contains(property)) {
+                        throw new IllegalArgumentException("Invalid sort property: " + property);
+                    }
+                    
+                    // Validate direction is either ASC or DESC
+                    String direction = order.getDirection().name();
+                    if (!direction.equals("ASC") && !direction.equals("DESC")) {
+                        throw new IllegalArgumentException("Invalid sort direction: " + direction);
+                    }
+                    
+                    sb.append(String.format(firstProperty ? "%1$s %2$s" : ", %1$s %2$s", property, direction));
                     firstProperty = false;
                 }
             }
@@ -230,6 +266,15 @@ public class UtmAssetGroupService {
             return sb.toString();
         } catch (Exception e) {
             throw new RuntimeException(ctx + ": " + e.getMessage());
+        }
+    }
+    
+    /**
+     * Helper method to set query parameters from a map
+     */
+    private void setQueryParameters(Query query, Map<String, Object> parameters) {
+        for (Map.Entry<String, Object> entry : parameters.entrySet()) {
+            query.setParameter(entry.getKey(), entry.getValue());
         }
     }
 }
