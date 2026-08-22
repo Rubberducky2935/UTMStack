@@ -249,8 +249,13 @@ public class UtmAlertServiceImpl implements UtmAlertService {
 
             String tagScript = "ctx._source.tags=%1$s;";
             String script = String.format(tagScript, (Object) null);
-            if (!CollectionUtils.isEmpty(tags))
-                script = String.format(tagScript, "['" + String.join("','", tags) + "']");
+            if (!CollectionUtils.isEmpty(tags)) {
+                // Escape single quotes and backslashes in each tag to prevent Painless injection
+                List<String> escapedTags = tags.stream()
+                        .map(tag -> tag.replace("\\", "\\\\").replace("'", "\\'"))
+                        .collect(Collectors.toList());
+                script = String.format(tagScript, "['" + String.join("','", escapedTags) + "']");
+            }
 
             elasticsearchService.updateByQuery(SearchUtil.toQuery(filters), Constants.SYS_INDEX_PATTERN.get(SystemIndexPattern.ALERTS),
                     script);
